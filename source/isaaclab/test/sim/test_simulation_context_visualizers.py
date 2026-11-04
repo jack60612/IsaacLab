@@ -292,24 +292,26 @@ def test_newton_visualizer_is_initialized_and_rebound_before_capture():
             viz.set_camera_view = lambda eye, target: camera_calls.append((cfg.backend.visualizer_type, eye, target))
             return viz
 
-    ctx = _make_context_with_settings({}, visualizer_cfgs=[_Cfg("newton", True), _Cfg("viser"), _Cfg("rerun")])
+    ctx = _make_context_with_settings({}, visualizer_cfgs=[_Cfg("newton", True), _Cfg("kit", True), _Cfg("viser"), _Cfg("rerun")])
     ctx.get_or_create_backend = Mock(side_effect=AssertionError("Core must not construct viewer backends"))
     ctx._create_visualizers()
     eye, target = (1.0, 2.0, 3.0), (0.0, 0.0, 0.0)
     ctx.set_camera_view(eye, target)
     ctx._prepare_newton_visualizer_for_capture()
-    assert created == ["newton"]
+    assert created == ["newton", "kit"]
 
     ctx.initialize_visualizers()
     ctx._prepare_newton_visualizer_for_capture()
 
-    assert created == ["newton", "viser", "rerun"]
-    assert len(ctx._visualizers) == 3
-    assert camera_calls == [(name, eye, target) for name in ("newton", "viser", "rerun")]
+    assert created == ["newton", "kit", "viser", "rerun"]
+    assert len(ctx._visualizers) == 4
+    assert camera_calls == [(name, eye, target) for name in ("newton", "kit", "viser", "rerun")]
     assert ctx._pending_camera_view is None
     assert reset_calls == [
         ("newton", False),
+        ("kit", False),
         ("newton", False),
+        ("kit", False),
     ]
 
 
