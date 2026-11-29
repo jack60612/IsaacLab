@@ -24,6 +24,8 @@ def test_live_entrypoint_preserves_resolved_camera_selection(monkeypatch):
     selected_cameras = (object(),)
     resolved = (config, teleop_config, True, selected_cameras)
     monkeypatch.setattr(workflow, "_resolve_env_cfg", lambda: resolved)
+    success_term = object()
+    monkeypatch.setattr(workflow, "_prepare_success_term", lambda cfg: success_term if cfg is config else None)
     calls = []
 
     @contextmanager
@@ -35,13 +37,13 @@ def test_live_entrypoint_preserves_resolved_camera_selection(monkeypatch):
 
     monkeypatch.setattr(workflow, "launch_simulation", launch)
 
-    def run(env_config, teleop_config, *, use_isaac_teleop, selected_cameras):
-        calls.append((env_config, teleop_config, use_isaac_teleop, selected_cameras))
+    def run(env_config, teleop_config, *, use_isaac_teleop, selected_cameras, success_term):
+        calls.append((env_config, teleop_config, use_isaac_teleop, selected_cameras, success_term))
 
     monkeypatch.setattr(workflow, "run_teleoperation", run)
     monkeypatch.setattr(sys, "argv", ["caller"])
     assert workflow.run_teleop_se3_agent_cli(["--ovxr", "--ovxr_camera_feed", "robot_pov_cam"]) == 0
-    assert calls == ["launch", resolved, "close"]
+    assert calls == ["launch", (*resolved, success_term), "close"]
     assert sys.argv == ["caller"]
 
 
