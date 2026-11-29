@@ -32,6 +32,7 @@ from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
 from isaaclab.devices.openxr import remove_camera_configs
 from isaaclab.envs import ManagerBasedRLEnvCfg
+from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.utils.string import string_to_callable
 from isaaclab.utils.version import has_kit
@@ -220,8 +221,15 @@ def main() -> None:  # noqa: C901
         None
     """
     env_cfg, teleop_cfg, use_isaac_teleop, selected_cameras = _resolve_env_cfg()
+    success_term = _prepare_success_term(env_cfg)
     with launch_simulation(env_cfg, args_cli):
-        run_teleoperation(env_cfg, teleop_cfg, use_isaac_teleop=use_isaac_teleop, selected_cameras=selected_cameras)
+        run_teleoperation(
+            env_cfg,
+            teleop_cfg,
+            use_isaac_teleop=use_isaac_teleop,
+            selected_cameras=selected_cameras,
+            success_term=success_term,
+        )
 
 
 def _resolve_env_cfg() -> tuple[
@@ -330,6 +338,7 @@ def run_teleoperation(  # noqa: C901
     *,
     use_isaac_teleop: bool,
     selected_cameras: tuple[OvLibrariesXrCameraFeedCfg, ...] = (),
+    success_term: DoneTerm | None = None,
 ) -> None:
     """Create the environment and teleop device, then run the teleoperation loop until the app is closed."""
 
@@ -493,10 +502,14 @@ def run_teleoperation(  # noqa: C901
         if use_isaac_teleop:
             # the device reads these from the focused visualizer window
             print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset")
+        success_func = success_term.func if success_term is not None else None
+        if isinstance(success_func, str):
+            success_func = string_to_callable(success_func)
 
         def run_loop():
             """Inner function to run the teleop loop with access to nonlocal variables."""
             nonlocal should_reset_recording_instance, skipped_tracking_frames, teleoperation_active
+            success_reported = False
 
             # reset environment
             env.reset()
@@ -571,6 +584,15 @@ def run_teleoperation(  # noqa: C901
                             if issue is not None:
                                 skipped_tracking_frames += 1
                                 warn_rejected_teleop_frame(issue, skipped_tracking_frames)
+                            if (
+                                action_applied
+                                and success_term is not None
+                                and success_func is not None
+                                and not success_reported
+                                and bool(success_func(env, **success_term.params).any())
+                            ):
+                                success_reported = True
+                                print("Success — press 'R' to reset the environment.")
 
                         reset_applied = should_reset_recording_instance or auto_reset
                         if reset_applied:
@@ -588,6 +610,7 @@ def run_teleoperation(  # noqa: C901
                             initialized_hand_tracking.clear()
                             action_state.clear()
                             camera_feed_session.refresh()
+                            success_reported = False
                             should_reset_recording_instance = False
                             print("Environment reset complete")
 
