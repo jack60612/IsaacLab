@@ -224,6 +224,15 @@ def test_mjwarp_determinism_disables_sensor_stage_but_allows_rne_observables(rec
     assert solver_cfg.disable_sensors is False
 
 
+def test_mjwarp_contacts_use_current_newton_constructor():
+    """Contact storage is allocated without removed extended-attribute APIs."""
+    model = ModelBuilder().finalize(device="cpu")
+    solver = object.__new__(MJWarpSolver)
+    solver.native = SimpleNamespace(model=model, get_max_contact_count=lambda: 8)
+    contacts = solver.create_contacts()
+    assert contacts.rigid_contact_max == 8
+
+
 def test_mujoco_cpu_reports_an_explicit_mode_instead_of_applying_it(caplog):
     """MuJoCo on the CPU is reproducible on its own, so a requested mode is reported and not applied."""
     with caplog.at_level(logging.INFO, logger=mjwarp_solver_module.__name__):

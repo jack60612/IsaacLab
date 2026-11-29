@@ -54,8 +54,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
     def __init__(self, cfg: JointWrenchSensorCfg):
         """Initialize the Newton joint-wrench sensor.
 
-        Requests the ``body_parent_f`` extended state attribute from :class:`NewtonManager` so the
-        model builder allocates it during simulation startup.
+        Requests the ``body_parent_f`` solver observable from :class:`NewtonManager`.
 
         Args:
             cfg: The configuration parameters.
@@ -71,7 +70,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         self._joint_child: wp.array | None = None
         self._num_joints: int = 0
 
-        self._backend_manager.request_extended_state_attribute("body_parent_f")
+        self._backend_manager.request_solver_observables("body_parent_f", owner=self)
 
     def __str__(self) -> str:
         """String representation of the sensor instance."""
@@ -158,16 +157,13 @@ class JointWrenchSensor(BaseJointWrenchSensor):
                 f" Check the articulation at '{root_prim_path_expr}'."
             )
 
-        try:
-            body_parent_f = self._root_view.get_attribute("body_parent_f", state_0)
-        except AttributeError as err:
-            raise RuntimeError(
-                f"Joint wrench sensor '{self.cfg.prim_path}': Newton state does not expose"
-                " 'body_parent_f'. Construct the sensor before sim startup so the extended-state"
-                " request is forwarded to the model builder."
-            ) from err
+        def bind_parent_wrench():
+            observables = self._backend_manager.get_solver_observables()
+            if observables is None or observables.body_parent_f is None:
+                raise RuntimeError(f"Joint wrench sensor '{self.cfg.prim_path}' requires the body_parent_f observable.")
+            self._sim_bind_body_parent_f = self._root_view.get_attribute("body_parent_f", observables)[:, 0]
 
-        self._sim_bind_body_parent_f = body_parent_f[:, 0]
+        self._backend_manager.register_solver_init_callback(bind_parent_wrench)
         self._sim_bind_body_q = self._root_view.get_link_transforms(state_0)[:, 0]
         self._sim_bind_body_com = self._root_view.get_attribute("body_com", model)[:, 0]
         self._sim_bind_joint_X_c = wp.array(
@@ -214,7 +210,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         )
 
     def _invalidate_initialize_callback(self, event) -> None:
-        """Drop view, cached sizes, and buffers; re-register the extended-state request.
+        """Drop view, cached sizes, and buffers; the observable request survives hard resets.
 
         Args:
             event: An invalidate event.
@@ -232,4 +228,3 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         self._data._body_names = []
         self._data._force_ta = None
         self._data._torque_ta = None
-        self._backend_manager.request_extended_state_attribute("body_parent_f")

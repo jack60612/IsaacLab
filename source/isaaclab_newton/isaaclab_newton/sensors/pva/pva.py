@@ -42,8 +42,8 @@ class Pva(BasePva):
     def __init__(self, cfg: PvaCfg):
         """Initializes the Newton PVA sensor.
 
-        Registers a site request and, when acceleration is enabled, ``body_qdd`` with
-        :class:`NewtonManager`. The site is injected into prototype builders
+        Registers a site and, when acceleration is enabled, requests ``body_qdd``
+        from :class:`NewtonManager`. The site is injected into prototype builders
         before replication so it ends up in each world.
 
         Args:
@@ -59,7 +59,7 @@ class Pva(BasePva):
         offset_xform = wp.transform(cfg.offset.pos, cfg.offset.rot)
         self._site_label = self._backend_manager.register_site(cfg.prim_path, offset_xform)
         if "acceleration" in self._data.data_types:
-            self._backend_manager.request_extended_state_attribute("body_qdd")
+            self._backend_manager.request_solver_observables("body_qdd", owner=self)
 
         logger.info(f"Pva '{cfg.prim_path}': site registered (label='{self._site_label}')")
 
@@ -136,7 +136,9 @@ class Pva(BasePva):
                 self._newton_model.body_world,
                 state.body_q,
                 state.body_qd,
-                state.body_qdd if "acceleration" in self._data.data_types else None,
+                self._backend_manager.get_solver_observables().body_qdd
+                if "acceleration" in self._data.data_types
+                else None,
             ],
             outputs=[
                 self._data.pose_w.warp,
@@ -148,7 +150,7 @@ class Pva(BasePva):
         )
 
     def _invalidate_initialize_callback(self, event):
-        """Release native handles; the site and ``body_qdd`` request persist on the builder."""
+        """Release native handles; the site and observable request survive hard resets."""
         super()._invalidate_initialize_callback(event)
         self._newton_model = None
         self._site_indices = None

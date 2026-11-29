@@ -1595,10 +1595,14 @@ class ArticulationData(BaseArticulationData):
             copy=False,
         )
         self._sim_bind_body_external_wrench = self._root_view.get_attribute("body_f", state)[:, 0]
-        try:
-            self._sim_bind_body_parent_f = self._root_view.get_attribute("body_parent_f", state)[:, 0]
-        except Exception:
-            self._sim_bind_body_parent_f = None
+        self._sim_bind_body_parent_f = None
+
+        def bind_parent_wrench():
+            observables = backend.solver_observables
+            if observables is not None and observables.body_parent_f is not None:
+                self._sim_bind_body_parent_f = self._root_view.get_attribute("body_parent_f", observables)[:, 0]
+
+        self._backend_manager.register_solver_init_callback(bind_parent_wrench)
         # -- joint properties
         if self._num_joints > 0:
             self._sim_bind_joint_pos_limits_lower = self._root_view.get_attribute("joint_limit_lower", model)[:, 0]

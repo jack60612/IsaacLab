@@ -316,9 +316,18 @@ def test_no_stale_data_after_scene_reset(sim):
     torch.testing.assert_close(post_reset_torque, torch.zeros_like(post_reset_torque))
 
 
+@pytest.fixture
+def sim_cpu():
+    """CPU context for the model-only joint selection regression."""
+    cfg = SimulationCfg(device="cpu", physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
+    with sim_utils.build_simulation_context(sim_cfg=cfg) as context:
+        yield context
+
+
 @pytest.mark.parametrize("root_type", [newton.JointType.FREE, newton.JointType.FIXED, newton.JointType.REVOLUTE])
-def test_fixed_joint_selection(sim, monkeypatch, root_type):
+def test_fixed_joint_selection(sim_cpu, monkeypatch, root_type):
     """Select tree welds independently of control joints, with world roots and loops excluded."""
+    sim = sim_cpu
     from isaaclab_newton.sensors.joint_wrench import joint_wrench_sensor as sensor_module
     from newton.selection import ArticulationView
 
@@ -342,24 +351,29 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     world.add_joint_fixed(tool, base, label="loop_weld")
 
     builder = newton.ModelBuilder()
-    builder.request_state_attributes("body_parent_f")
     for env in range(2):
         # Distinct anchors catch accidental broadcasting of the first world's joint frames.
         world.joint_X_c[wrist_joint] = wp.transform(wp.vec3(0.1 * (env + 1), 0.0, 0.0), wp.quat_identity())
         builder.add_world(world, label_prefix=f"/World/envs/env_{env}")
     model = builder.finalize(device="cpu")
     state = model.state()
+    observables = newton.solvers.SolverXPBD(model).observables({"body_parent_f"})
     root_expr = "/World/envs/env_.*/Robot"
     views = {}
     view_factory = Mock(wraps=ArticulationView)
     monkeypatch.setattr(sensor_module, "ArticulationView", view_factory)
     monkeypatch.setattr(sim.backend_manager, "views", views)
-    monkeypatch.setattr(sim.backend_manager, "backend", SimpleNamespace(model=model, state_0=state))
+    monkeypatch.setattr(sim.backend_manager, "backend", SimpleNamespace(model=model, state_0=state, solver=None))
+    callbacks = []
+    monkeypatch.setattr(sim.backend_manager, "register_solver_init_callback", callbacks.append)
+    monkeypatch.setattr(sim.backend_manager, "get_solver_observables", lambda: observables)
     monkeypatch.setattr(sensor_module.BaseJointWrenchSensor, "_initialize_impl", lambda self: None)
     monkeypatch.setattr(sensor_module, "resolve_matching_prims_from_source", lambda *a, **kw: [(None, root_expr)])
     sensor = sensor_module.JointWrenchSensor(JointWrenchSensorCfg(prim_path=root_expr))
     sensor._device, sensor._num_envs = "cpu", 2
     sensor._initialize_impl()
+    for callback in callbacks:
+        callback()
 
     expected_names = ["base", "mount", "tool"] if root_type == newton.JointType.REVOLUTE else ["mount", "tool"]
     assert sensor.body_names == expected_names
@@ -375,4 +389,4 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     assert view_factory.call_count == 1
     assert view.joint_count == int(root_type == newton.JointType.REVOLUTE)
     assert len(views) == 1
-    assert sensor._sim_bind_body_parent_f.ptr == view.get_attribute("body_parent_f", state).ptr
+    assert sensor._sim_bind_body_parent_f.ptr == view.get_attribute("body_parent_f", observables).ptr

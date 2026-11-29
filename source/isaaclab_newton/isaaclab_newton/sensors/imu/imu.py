@@ -42,7 +42,7 @@ class Imu(BaseImu):
     def __init__(self, cfg: ImuCfg):
         """Initializes the Newton IMU sensor.
 
-        Registers a site request and the ``body_qdd`` state attribute with
+        Registers a site and requests the ``body_qdd`` solver observable from
         :class:`NewtonManager`. The site is injected into prototype builders
         before replication so it ends up in each world.
 
@@ -56,7 +56,7 @@ class Imu(BaseImu):
 
         offset_xform = wp.transform(cfg.offset.pos, cfg.offset.rot)
         self._site_label: str = self._backend_manager.register_site(cfg.prim_path, offset_xform)
-        self._backend_manager.request_extended_state_attribute("body_qdd")
+        self._backend_manager.request_solver_observables("body_qdd", owner=self)
 
         logger.info(f"IMU '{cfg.prim_path}': site registered (label='{self._site_label}')")
 
@@ -164,7 +164,7 @@ class Imu(BaseImu):
         )
 
     def _invalidate_initialize_callback(self, event):
-        """Release native handles; the site and ``body_qdd`` request persist on the builder."""
+        """Release native handles; the site and observable request survive hard resets."""
         super()._invalidate_initialize_callback(event)
         self._newton_sensor = None
 

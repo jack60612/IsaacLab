@@ -160,7 +160,7 @@ class Articulation(BaseArticulation):
         super().__init__(cfg)
 
         if cfg.enable_joint_wrench:
-            self._backend_manager.request_extended_state_attribute("body_parent_f")
+            self._backend_manager.request_solver_observables("body_parent_f", owner=self)
 
         sim_ctx = SimulationContext.instance()
         self._sim_cfg = sim_ctx.cfg if sim_ctx is not None else None
@@ -3422,9 +3422,6 @@ class Articulation(BaseArticulation):
         # call parent
         super()._invalidate_initialize_callback(event)
         self._root_view = None
-
-        if self.cfg.enable_joint_wrench:
-            self._backend_manager.request_extended_state_attribute("body_parent_f")
 
     """
     Internal helpers -- Actuators.
