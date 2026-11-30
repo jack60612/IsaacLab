@@ -1767,7 +1767,7 @@ def test_effort_limit_writers_use_narrow_model_notification(scene: _Scene, selec
                     articulation.write_joint_effort_limit_to_sim_mask(
                         limits=expected, joint_mask=joint_mask, env_mask=env_mask
                     )
-                changed.assert_called_with(ModelFlags.JOINT_EFFORT_LIMIT_PROPERTIES)
+                changed.assert_called_with(ModelFlags.JOINT_DOF_FORCE_PROPERTIES)
                 torch.testing.assert_close(articulation.data.joint_effort_limits.torch, expected)
             assert changed.call_count == 3
 

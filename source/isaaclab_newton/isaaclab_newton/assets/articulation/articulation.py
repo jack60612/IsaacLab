@@ -1920,7 +1920,7 @@ class Articulation(BaseArticulation):
 
         The effort limit is used to constrain the computed joint efforts in the physics engine. If the
         computed effort exceeds this limit, the physics engine will clip the effort to this value.
-        This is a model-property update, notified with ``ModelFlags.JOINT_EFFORT_LIMIT_PROPERTIES``.
+        This is a model-property update, notified with ``ModelFlags.JOINT_DOF_FORCE_PROPERTIES``.
         Unlike joint gains or position limits, force bounds do not require reference-pose constant recomputation.
 
         .. note::
@@ -1940,7 +1940,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_effort_limits_user,
             backend_buffer=self.data._sim_bind_joint_effort_limits_sim,
-            model_flags=ModelFlags.JOINT_EFFORT_LIMIT_PROPERTIES,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_ids=joint_ids,
             env_ids=env_ids,
         )
@@ -1956,7 +1956,7 @@ class Articulation(BaseArticulation):
 
         The effort limit is used to constrain the computed joint efforts in the physics engine. If the
         computed effort exceeds this limit, the physics engine will clip the effort to this value.
-        This is a model-property update, notified with ``ModelFlags.JOINT_EFFORT_LIMIT_PROPERTIES``.
+        This is a model-property update, notified with ``ModelFlags.JOINT_DOF_FORCE_PROPERTIES``.
         Unlike joint gains or position limits, force bounds do not require reference-pose constant recomputation.
 
         .. note::
@@ -1976,7 +1976,7 @@ class Articulation(BaseArticulation):
             value_name="limits",
             user_buffer=self.data._joint_effort_limits_user,
             backend_buffer=self.data._sim_bind_joint_effort_limits_sim,
-            model_flags=ModelFlags.JOINT_EFFORT_LIMIT_PROPERTIES,
+            model_flags=ModelFlags.JOINT_DOF_FORCE_PROPERTIES,
             joint_mask=joint_mask,
             env_mask=env_mask,
         )
