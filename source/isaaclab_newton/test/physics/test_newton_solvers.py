@@ -233,6 +233,24 @@ def test_mjwarp_contacts_use_current_newton_constructor():
     assert contacts.rigid_contact_max == 8
 
 
+def test_mjwarp_effort_notification_refreshes_bounds_without_constants(monkeypatch):
+    """Newton's force-only flag publishes effort bounds without rebuilding constants."""
+    from newton import ModelFlags
+
+    builder = ModelBuilder()
+    SolverMuJoCo.register_custom_attributes(builder)
+    body = builder.add_link(mass=1.0)
+    joint = builder.add_joint_revolute(-1, body)
+    builder.add_articulation([joint])
+    model = builder.finalize(device="cpu")
+    solver = SolverMuJoCo(model)
+    model.joint_effort_limit.fill_(7.0)
+    monkeypatch.setattr(solver, "_set_const_0", lambda *args, **kwargs: pytest.fail("constants rebuilt"))
+    monkeypatch.setattr(solver._mujoco_warp, "set_const", lambda *args, **kwargs: pytest.fail("constants rebuilt"))
+    solver.notify_model_changed(ModelFlags.JOINT_DOF_FORCE_PROPERTIES)
+    np.testing.assert_allclose(solver.mjw_model.jnt_actfrcrange.numpy()[0, 0], [-7.0, 7.0])
+
+
 def test_mujoco_cpu_reports_an_explicit_mode_instead_of_applying_it(caplog):
     """MuJoCo on the CPU is reproducible on its own, so a requested mode is reported and not applied."""
     with caplog.at_level(logging.INFO, logger=mjwarp_solver_module.__name__):
