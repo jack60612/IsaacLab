@@ -661,7 +661,7 @@ def test_late_contact_sensor_registration_allocates_observables_and_invalidates_
         solver_observable_kinds = frozenset({"contact_f"})
 
         def __init__(self, model, **kwargs):
-            requests.append(kwargs["request_contact_attributes"])
+            requests.append(kwargs)
 
     def allocate(kinds, *, contacts):
         allocated.append((kinds, contacts))
@@ -683,7 +683,8 @@ def test_late_contact_sensor_registration_allocates_observables_and_invalidates_
 
     backend.add_contact_sensor(body_names_expr="foot")
 
-    assert requests == [False]
+    assert len(requests) == 1
+    assert "request_contact_attributes" not in requests[0]
     expected_kinds = RecordingSensor.solver_observable_kinds | (existing.kinds if existing is not None else set())
     assert allocated == ([] if substep_consumer == "contact_f" else [(expected_kinds, contacts)])
     assert backend.contact_observables is not None
@@ -697,6 +698,19 @@ def test_late_contact_sensor_registration_allocates_observables_and_invalidates_
     backend.add_contact_sensor(body_names_expr="hand")
     assert backend.graphs == {}
     assert len(allocated) == int(substep_consumer != "contact_f")
+
+
+def test_add_contact_sensor_uses_current_newton_constructor():
+    """Contact sensor registration constructs SensorContact without deprecated keyword arguments."""
+    builder = newton.ModelBuilder()
+    builder.add_link(label="foot", mass=1.0)
+    model = builder.finalize(device="cpu")
+    backend = backend_stub(cfg=NewtonCfg(solver_cfg=MJWarpSolverCfg()), model=model, solver=None)
+
+    sensor = backend.add_contact_sensor(body_names_expr="foot")
+
+    assert sensor is backend.contact_sensors[("foot", None, None, None)]
+    assert backend.add_contact_sensor(body_names_expr="foot") is sensor
 
 
 @pytest.mark.parametrize("solver_cfg", [FeatherstoneSolverCfg(), MPMSolverCfg()], ids=["featherstone", "mpm"])

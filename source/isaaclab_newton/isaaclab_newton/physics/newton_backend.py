@@ -716,7 +716,6 @@ class NewtonBackend:
                 counterpart_shapes=_compile_label_pattern(contact_partners_shape_expr),
                 measure_total=True,
                 verbose=verbose,
-                request_contact_attributes=False,
             )
         self.contact_sensors[key] = sensor
         if self.solver is not None:
