@@ -48,7 +48,9 @@ from isaaclab_newton.test.fixtures.mock_newton import backend_stub
 from newton import ModelFlags
 from newton.actuators import DrivePID
 from newton.solvers import SolverImplicitMPM, SolverKamino, SolverMuJoCo, SolverVBD
+from pxr import Gf, UsdGeom, UsdPhysics
 
+from isaaclab.assets import ArticulationCfg
 from isaaclab.managers import (
     EventManager,
     EventTermCfg,
@@ -59,10 +61,11 @@ from isaaclab.managers import (
     RewardTermCfg,
 )
 from isaaclab.physics import PhysicsEvent
+from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
 from isaaclab.sim import SimulationCfg, SimulationContext, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
-from isaaclab.utils import instantiate
+from isaaclab.utils import configclass, instantiate
 
 # ----- Configuration and lifecycle -------------------------------------------------------
 
@@ -1029,6 +1032,141 @@ def test_fk_flags_the_worlds_of_reordered_view_rows_and_never_resets_the_global_
     expected = {"world_1_0", "world_1_1", "world_2_0", "global"}
     assert changed.tolist() == [label in expected for label in backend.model.body_label]
     assert not backend.world_mask.numpy().any() and not backend.fk_mask.numpy().any()
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
+def test_forward_preserves_sleeping_islands_and_replay(device):
+    """Forwarding one edited articulation leaves another at rest and reproduces direct stepping."""
+
+    @configclass
+    class SleepMJWarpSolverCfg(MJWarpSolverCfg):
+        enable_sleeping: bool = True
+
+    def make_backend():
+        cfg = NewtonCfg(
+            solver_cfg=SleepMJWarpSolverCfg(disable_contacts=True, iterations=2, ls_iterations=2),
+            use_cuda_graph=False,
+        )
+        builder = create_builder(cfg, gravity=(0.0, 0.0, 0.0))
+        builder.begin_world()
+        for _ in range(2):
+            link = builder.add_link(mass=1.0, inertia=wp.diag(wp.vec3(0.1)))
+            builder.add_articulation([builder.add_joint_revolute(-1, link, axis=(0.0, 0.0, 1.0))])
+        builder.end_world()
+        cfg.solver_cfg.class_type.prepare_builder(cfg.solver_cfg, builder)
+        backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=0.002)
+        backend.init_solver()
+        backend.capture = None
+        backend.actuators_active = True
+        backend.set_decimation(1)
+        return backend
+
+    reference, replay = make_backend(), make_backend()
+    for _ in range(20):
+        reference.step()
+        replay.step()
+    for backend in (reference, replay):
+        assert backend.solver.mjw_data.ntree_awake.numpy().tolist() == [0]
+        coordinates = backend.state_0.joint_q.numpy()
+        coordinates[0] = 0.25
+        backend.state_0.joint_q.assign(coordinates)
+
+    replay.invalidate_fk()
+    replay.forward()
+    np.testing.assert_array_equal(replay.solver.mjw_data.tree_asleep.numpy()[0] < 0, [True, False])
+    for _ in range(3):
+        reference.step()
+        replay.step()
+        for field in ("qpos", "qvel", "tree_asleep"):
+            recorded = getattr(reference.solver.mjw_data, field).numpy()
+            restored = getattr(replay.solver.mjw_data, field).numpy()
+            np.testing.assert_array_equal(recorded.view(np.uint8), restored.view(np.uint8))
+
+    # The untouched tree may still wake in response to a real perturbation.
+    velocity = replay.state_0.joint_qd.numpy()
+    velocity[1] = 0.2
+    replay.state_0.joint_qd.assign(velocity)
+    replay.step()
+    np.testing.assert_array_equal(replay.solver.mjw_data.tree_asleep.numpy()[0] < 0, [True, True])
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
+def test_scene_restore_preserves_other_sleeping_articulation(device):
+    """Replaying an unchanged fixed root must not wake an unrelated resting tree."""
+
+    @configclass
+    class SleepMJWarpSolverCfg(MJWarpSolverCfg):
+        enable_sleeping: bool = True
+
+    @configclass
+    class ReplaySceneCfg(InteractiveSceneCfg):
+        robot = ArticulationCfg(prim_path="{ENV_REGEX_NS}/Robot", spawn=None, actuators={})
+        tree = ArticulationCfg(prim_path="{ENV_REGEX_NS}/Tree", spawn=None, actuators={})
+
+    sim_cfg = SimulationCfg(
+        device=device,
+        dt=0.002,
+        gravity=(0.0, 0.0, 0.0),
+        physics=NewtonCfg(
+            solver_cfg=SleepMJWarpSolverCfg(disable_contacts=True, iterations=2, ls_iterations=2),
+            deterministic_mode="run_to_run",
+            use_cuda_graph=False,
+        ),
+    )
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        sim._app_control_on_stop_handle = None
+        stage = sim.stage
+        for name in ("Robot", "Tree"):
+            root = f"/World/envs/env_0/{name}"
+            UsdGeom.Xform.Define(stage, root)
+            for body_name in ("base", "link"):
+                body = UsdGeom.Xform.Define(stage, f"{root}/{body_name}").GetPrim()
+                UsdPhysics.RigidBodyAPI.Apply(body)
+                mass = UsdPhysics.MassAPI.Apply(body)
+                mass.CreateMassAttr(1.0)
+                mass.CreateDiagonalInertiaAttr(Gf.Vec3f(0.1, 0.1, 0.1))
+            fixed = UsdPhysics.FixedJoint.Define(stage, f"{root}/root_joint")
+            fixed.CreateBody0Rel().SetTargets([root])
+            fixed.CreateBody1Rel().SetTargets([f"{root}/base"])
+            UsdPhysics.ArticulationRootAPI.Apply(fixed.GetPrim())
+            hinge = UsdPhysics.RevoluteJoint.Define(stage, f"{root}/joint")
+            hinge.CreateBody0Rel().SetTargets([f"{root}/base"])
+            hinge.CreateBody1Rel().SetTargets([f"{root}/link"])
+            hinge.CreateAxisAttr("Z")
+
+        scene = InteractiveScene(ReplaySceneCfg(num_envs=1, env_spacing=2.0))
+        sim.reset()
+        scene.reset()
+        for _ in range(20):
+            sim.step(render=False)
+            scene.update(sim.get_physics_dt())
+        data = sim.backend_manager.backend.solver.mjw_data
+        assert int(data.ntree_awake.numpy()[0]) == 0
+
+        scene["robot"].write_joint_velocity_to_sim_index(
+            velocity=torch.tensor([[0.2]], dtype=torch.float32, device=device)
+        )
+        sim.forward()
+        scene.update(0.0)
+        assert int(data.ntree_awake.numpy()[0]) == 1
+        initial = scene.get_state(is_relative=True)
+        sim.step(render=False)
+        scene.update(sim.get_physics_dt())
+        expected_qpos, expected_qvel = data.qpos.numpy().copy(), data.qvel.numpy().copy()
+
+        scene.reset_to(initial, is_relative=True)
+        sim.forward()
+        assert int(data.ntree_awake.numpy()[0]) == 1
+        sim.step(render=False)
+        scene.update(sim.get_physics_dt())
+        np.testing.assert_array_equal(data.qpos.numpy().view(np.uint8), expected_qpos.view(np.uint8))
+        np.testing.assert_array_equal(data.qvel.numpy().view(np.uint8), expected_qvel.view(np.uint8))
+
+        scene["tree"].write_joint_velocity_to_sim_index(
+            velocity=torch.tensor([[0.2]], dtype=torch.float32, device=device)
+        )
+        sim.forward()
+        assert int(data.ntree_awake.numpy()[0]) == 2
 
 
 # ----- Independent backends ----------------------------------------------------------------

@@ -161,7 +161,10 @@ class MJWarpSolver(NewtonSolver):
         solver = self.native
         if solver.use_mujoco_cpu and not world_mask.numpy()[0]:
             return
-        solver.reset(state, world_mask=world_mask, flags=0)
+        # A forward boundary applies authored edits, not the model's initial
+        # sleep policy. Preserve unrelated sleeping islands; the solver wakes
+        # islands whose state was actually changed.
+        solver.reset(state, world_mask=world_mask, flags=0, preserve_sleep=True)
         if self.cfg.update_data_interval != 1:
             # Newton has no public masked import. With sleeping disabled,
             # reset(flags=0) skips it, so reuse the pinned solver's conversion.
