@@ -108,7 +108,7 @@ def test_headless_step_defers_kit_updates_to_capture_unless_xr_is_enabled(monkey
 
 
 @pytest.mark.parametrize("headless_xr", [False, True])
-def test_rgb_capture_renders_poses_written_after_the_step_frame(monkeypatch, kit_app, headless_xr):
+def test_rgb_capture_renders_poses_written_after_the_step_frame(monkeypatch, kit_app, kit_namespace, headless_xr):
     """A capture reuses the step's frame until a pose write changes the published transforms.
 
     A headless Kit XR step updates the app while the capture's render product is paused, so every capture renders.
@@ -129,7 +129,7 @@ def test_rgb_capture_renders_poses_written_after_the_step_frame(monkeypatch, kit
     replicator.core = MagicMock()
     monkeypatch.setitem(sys.modules, "omni.replicator", replicator)
     monkeypatch.setitem(sys.modules, "omni.replicator.core", replicator.core)
-    monkeypatch.setattr(omni, "replicator", replicator, raising=False)
+    monkeypatch.setattr(kit_namespace, "replicator", replicator, raising=False)
 
     visualizer.step(0.1)
     visualizer.render_rgb_array()
