@@ -607,7 +607,11 @@ class InteractiveScene:
             if is_relative:
                 root_pose[:, :3] += self.env_origins[env_ids]
             root_velocity = asset_state["root_velocity"].clone().to(self.device)
-            articulation.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
+            # Reauthoring an unchanged fixed root can invalidate model properties
+            # and wake unrelated sleeping islands on a solver forward.
+            current_root_pose = articulation.data.root_pose_w.torch[env_ids]
+            if not torch.equal(root_pose.view(torch.uint8), current_root_pose.view(torch.uint8)):
+                articulation.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
             articulation.write_root_velocity_to_sim_index(root_velocity=root_velocity, env_ids=env_ids)
             # joint state
             joint_position = asset_state["joint_position"].clone().to(self.device)

@@ -329,6 +329,10 @@ def replay_dataset(
     state_validation_enabled = False
     if args_cli.validate_states and num_envs == 1:
         state_validation_enabled = True
+        print(
+            "State validation compares articulation and rigid-object scene state only, with absolute tolerance 0.01;"
+            " it does not compare full native physics state."
+        )
     elif args_cli.validate_states and num_envs > 1:
         logger.warning("State validation is only supported with a single environment. Skipping state validation.")
 

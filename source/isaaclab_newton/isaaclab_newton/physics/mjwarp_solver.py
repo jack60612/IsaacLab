@@ -175,7 +175,11 @@ class MJWarpSolver(NewtonSolver):
         state untouched; otherwise a NaN from one solve persists across resets through the warm start
         (https://github.com/newton-physics/newton/issues/1266). Newton imports the authored state on every step.
         """
-        self.native.reset(state, world_mask=world_mask, flags=0)
+        solver = self.native
+        if solver.use_mujoco_cpu and not world_mask.numpy()[0]:
+            return
+        # Preserve unrelated sleeping islands while importing authored edits.
+        solver.reset(state, world_mask=world_mask, flags=0, preserve_sleep=True)
 
     def step(
         self,
