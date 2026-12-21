@@ -292,6 +292,15 @@ class NewtonSiteFrameView(BaseFrameView):
             groups = np.flatnonzero(np.diff(world_starts[1:])) + 1
         specs: list[tuple[int, _SiteSpec]] = []
         for expression_index, path_expr in enumerate(self._prim_paths):
+            # A sensor may itself declare the virtual world root as an asset. Its prototype
+            # prim need not be an Xform; the frame is the cloned world's transform.
+            root_worlds = cloner.path.get_root_worlds(plan, path_expr) if plan is not None else None
+            if root_worlds is not None:
+                env_ids = tuple(map(int, root_worlds))
+                paths = tuple(plan.env_template.format(i) for i in env_ids)
+                specs.append((expression_index, (None, wp.transform(), (1.0, 1.0, 1.0), True, env_ids, paths)))
+                continue
+
             # Resolve frame expressions through the closest declared asset, then inspect only its prototype subtree.
             matches = []
             for group in groups:
@@ -319,13 +328,6 @@ class NewtonSiteFrameView(BaseFrameView):
                             prim, validate_xform_ops, source_root, destination_root, ids, stage
                         )
                         specs.append((expression_index, spec))
-                continue
-
-            root_worlds = cloner.path.get_root_worlds(plan, path_expr) if plan is not None else None
-            if root_worlds is not None:
-                env_ids = tuple(map(int, root_worlds))
-                paths = tuple(plan.env_template.format(i) for i in env_ids)
-                specs.append((expression_index, (None, wp.transform(), (1.0, 1.0, 1.0), True, env_ids, paths)))
                 continue
 
             prims = sim_utils.find_matching_prims(path_expr, stage)
