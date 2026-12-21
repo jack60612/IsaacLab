@@ -12,7 +12,8 @@ from collections.abc import Sequence
 
 import numpy as np
 import warp as wp
-from newton import Heightfield, Model, ModelBuilder, ShapeFlags
+from newton import GeoType, Heightfield, Mesh, Model, ModelBuilder, ShapeFlags
+from newton._src.geometry import compute_shape_radius
 from newton.solvers import SolverMuJoCo
 from newton.usd import SchemaResolver, SchemaResolverMjc, SchemaResolverNewton, SchemaResolverPhysx
 
@@ -25,59 +26,102 @@ from .newton_manager_cfg import NewtonCfg, NewtonShapeCfg, NewtonSolverCfg
 logger = logging.getLogger(__name__)
 
 
+@wp.kernel
+def _sample_terrain_uv(
+    mesh_id: wp.uint64,
+    source_uvs: wp.array(dtype=wp.vec2),
+    x_min: float,
+    y_min: float,
+    dx: float,
+    dy: float,
+    z_start: float,
+    max_dist: float,
+    output: wp.array2d(dtype=wp.vec2),
+):
+    row, col = wp.tid()
+    origin = wp.vec3(x_min + float(col) * dx, y_min + float(row) * dy, z_start)
+    hit = wp.mesh_query_ray(mesh_id, origin, wp.vec3(0.0, 0.0, -1.0), max_dist)
+    if hit.result:
+        a = wp.mesh_get_index(mesh_id, hit.face * 3)
+        b = wp.mesh_get_index(mesh_id, hit.face * 3 + 1)
+        c = wp.mesh_get_index(mesh_id, hit.face * 3 + 2)
+        output[row, col] = source_uvs[a] * hit.u + source_uvs[b] * hit.v + source_uvs[c] * (1.0 - hit.u - hit.v)
+
+
 def inject_terrain_heightfields(
     stage: Usd.Stage, builder: ModelBuilder, *, root_paths: Sequence[str], device: str = "cpu"
 ) -> list[str]:
-    """Replace height-field-tagged terrain colliders with Newton heightfields.
+    """Convert imported tagged static meshes in place, retaining their USD collision and visual attributes.
 
-    Scans the stage for prims carrying the ``newton:heightfield:resolution`` attribute authored by
-    :class:`~isaaclab.terrains.TerrainImporter`. Each collision mesh is rasterized into a
-    :class:`newton.Heightfield` and added to ``builder`` as a static shape. Heightfields compile on MuJoCo roughly
-    two orders of magnitude faster than the equivalent terrain mesh while colliding identically at the same
-    horizontal resolution.
-
-    Args:
-        stage: The USD stage being imported.
-        builder: The Newton model builder receiving the heightfield shapes.
-        root_paths: Concrete subtree roots to scan.
-
-    Returns:
-        Prim paths of converted colliders, which the caller excludes from the USD import.
+    Run after USD import, on the global builder and on each clone-source builder. Replacing the
+    geometry in its original slot preserves native shape IDs, authored MuJoCo materials and
+    masks, collision-filter pairs, world ownership, visibility and the USD prim label.
     """
-    ignore_paths: list[str] = []
-    xform_cache = UsdGeom.XformCache()
-    for prim in (prim for root_path in root_paths for prim in Usd.PrimRange(stage.GetPrimAtPath(root_path))):
-        attr = prim.GetAttribute("newton:heightfield:resolution")
-        if not attr or not attr.HasAuthoredValue():
+    roots = tuple(Sdf.Path(path) for path in root_paths)
+    converted: list[str] = []
+    xforms = UsdGeom.XformCache()
+    for index, label in enumerate(builder.shape_label):
+        path = Sdf.Path(label)
+        if not any(path.HasPrefix(root) for root in roots):
             continue
-        resolution = float(attr.Get())
-        mesh_prim = (
-            prim if prim.IsA(UsdGeom.Mesh) else next((p for p in Usd.PrimRange(prim) if p.IsA(UsdGeom.Mesh)), None)
-        )
-        if mesh_prim is None:
+        prim = stage.GetPrimAtPath(path)
+        if not prim:
             continue
-        mesh = UsdGeom.Mesh(mesh_prim)
-        points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
-        faces = np.asarray(mesh.GetFaceVertexIndicesAttr().Get(), dtype=np.int32)
-        # Transform vertices into world frame (USD uses row-vector convention).
-        mat = np.array(xform_cache.GetLocalToWorldTransform(mesh_prim), dtype=np.float64).reshape(4, 4)
+        ancestor = prim
+        attr = None
+        while ancestor and any(ancestor.GetPath().HasPrefix(root) for root in roots):
+            candidate = ancestor.GetAttribute("newton:heightfield:resolution")
+            if candidate and candidate.HasAuthoredValue():
+                attr = candidate
+                break
+            ancestor = ancestor.GetParent()
+        if attr is None or not builder.shape_flags[index] & ShapeFlags.COLLIDE_SHAPES:
+            continue
+        source = builder.shape_source[index]
+        if builder.shape_body[index] != -1 or builder.shape_type[index] != GeoType.MESH or not isinstance(source, Mesh):
+            raise ValueError(f"{path}: heightfield conversion requires an unapproximated static collision mesh")
+        if builder.shape_flags[index] & ShapeFlags.HYDROELASTIC:
+            raise ValueError(f"{path}: heightfields do not support hydroelastic collisions")
+        points = np.asarray(source.vertices, dtype=np.float64)
+        mat = np.asarray(xforms.GetLocalToWorldTransform(prim), dtype=np.float64).reshape(4, 4)
         world = (points @ mat[:3, :3] + mat[3, :3]).astype(np.float32)
         wp_mesh = wp.Mesh(
             points=wp.array(world, dtype=wp.vec3, device=device),
-            indices=wp.array(faces, dtype=wp.int32, device=device),
+            indices=wp.array(source.indices, dtype=wp.int32, device=device),
         )
-        heightfield, xform = Heightfield.create_from_mesh(wp_mesh, resolution)
-        # The mesh path identifies the collider that the heightfield replaces.
-        builder.add_shape_heightfield(heightfield=heightfield, xform=xform, label=str(mesh_prim.GetPath()))
-        logger.info(
-            "Converted terrain collider %s (%d faces) to a %dx%d heightfield.",
-            prim.GetPath().pathString,
-            faces.shape[0] // 3,
-            heightfield.nrow,
-            heightfield.ncol,
-        )
-        ignore_paths.append(prim.GetPath().pathString)
-    return ignore_paths
+        heightfield, transform = Heightfield.create_from_mesh(wp_mesh, float(attr.Get()))
+        if source.texture is not None:
+            visual_uvs = None
+            if source.uvs is not None:
+                lo, hi = world.min(axis=0), world.max(axis=0)
+                uv_grid = wp.zeros((heightfield.nrow, heightfield.ncol), dtype=wp.vec2, device=device)
+                wp.launch(
+                    _sample_terrain_uv,
+                    dim=(heightfield.nrow, heightfield.ncol),
+                    inputs=[
+                        wp_mesh.id,
+                        wp.array(source.uvs, dtype=wp.vec2, device=device),
+                        float(lo[0]),
+                        float(lo[1]),
+                        float((hi[0] - lo[0]) / (heightfield.ncol - 1)),
+                        float((hi[1] - lo[1]) / (heightfield.nrow - 1)),
+                        float(hi[2] + 1.0),
+                        float(hi[2] - lo[2] + 2.0),
+                        uv_grid,
+                    ],
+                    device=device,
+                )
+                top = uv_grid.numpy().transpose(1, 0, 2).reshape(-1, 2)
+                visual_uvs = np.concatenate((top, top))
+            heightfield.set_visual_material(source, visual_uvs)
+        builder.shape_source[index] = heightfield
+        builder.shape_type[index] = GeoType.HFIELD
+        builder.shape_transform[index] = transform
+        builder.shape_scale[index] = (1.0, 1.0, 1.0)
+        builder.shape_collision_radius[index] = compute_shape_radius(GeoType.HFIELD, (1.0, 1.0, 1.0), heightfield)
+        converted.append(label)
+        logger.info("Converted terrain collider %s to a %dx%d heightfield.", label, heightfield.nrow, heightfield.ncol)
+    return converted
 
 
 def import_builder_lights(

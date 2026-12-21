@@ -135,7 +135,11 @@ def test_explicit_global_import_uses_global_world(
 
     assert [kwargs["root_path"] for kwargs in imports] == ["/physicsScene", *global_paths]
     assert all(kwargs["load_visual_shapes"] is expected for kwargs in imports[1:])
-    terrain_import.assert_called_once_with(stage, builder, root_paths=("/physicsScene", *global_paths), device="cpu")
+    assert [call.kwargs["root_paths"] for call in terrain_import.call_args_list] == [
+        ("/physicsScene",),
+        *((path,) for path in global_paths),
+    ]
+    assert all(call.kwargs["device"] == "cpu" for call in terrain_import.call_args_list)
     model = builder.finalize("cpu")
     ground_index = model.shape_label.index("/World/Ground")
     assert model.shape_world.numpy()[ground_index] == -1

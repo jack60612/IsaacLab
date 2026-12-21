@@ -163,7 +163,6 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
         load_visual_shapes = sim.is_rendering or sim.can_render_rgb_array() or sim.visual_shapes_required
     builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg))
     builder.up_axis = Axis.from_string(up_axis)
-    import_paths = (sim.cfg.physics_prim_path, *global_paths) if newton_physics else global_paths
     # A parent import owns its whole subtree; reject nested replacements before importing either source.
     needed = set()
     for start, end in zip(starts[:-1], starts[1:], strict=True):
@@ -196,13 +195,13 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
     ignore_paths = [*exclude_paths, *(entry.root_path for entry in entries)]
     stage_info = None
     if newton_physics:
-        ignore_paths.extend(inject_terrain_heightfields(stage, builder, root_paths=import_paths, device=sim.device))
         stage_info = builder.add_usd(
             stage,
             root_path=sim.cfg.physics_prim_path,
             schema_resolvers=schema_resolvers,
             allow_unsafe_torch_checkpoints=True,
         )
+        inject_terrain_heightfields(stage, builder, root_paths=(sim.cfg.physics_prim_path,), device=sim.device)
 
     ignore_paths = [path for path in ignore_paths if path not in variant_sources]
 
@@ -212,6 +211,9 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
     if newton_physics:
         options["sdf_mesh_reduction"] = cfg.sdf_mesh_reduction
     retained_sources = build_source_builders(stage, source_paths, builder_factory, schema_resolvers, **options)
+    if newton_physics:
+        for source, imported in retained_sources.items():
+            inject_terrain_heightfields(stage, imported, root_paths=(source,), device=sim.device)
     source_builders = dict(retained_sources)
     initial_selections = []
     for rows in variant_groups:
