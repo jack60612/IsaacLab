@@ -107,6 +107,7 @@ def build_source_builders(
     skip_mesh_approximation: bool = False,
     import_results_out: dict[str, dict[str, Any]] | None = None,
     sdf_mesh_reduction: float | None = None,
+    mujoco_native_collision_masks: bool = False,
 ) -> dict[str, ModelBuilder]:
     """Build one Newton builder for each clone source prim path.
 
@@ -128,9 +129,11 @@ def build_source_builders(
             Visual geometry and body inertia are retained; reduction precedes replication and SDF cooking.
         import_results_out: Optional caller-owned output mapping populated in place with each
             source's USD import result.
+        mujoco_native_collision_masks: Keep authored masks for native MuJoCo contacts without expanding filtered pairs.
     """
     builders = {}
     collision_meshes = {}
+    mask_options = {"mujoco_native_collision_masks": True} if mujoco_native_collision_masks else {}
     sources = tuple(dict.fromkeys(sources))
     for source in sources:
         builder = create_builder()
@@ -144,6 +147,7 @@ def build_source_builders(
             ignore_paths=ignore_paths or (),
             return_deformable_results=True,
             allow_unsafe_torch_checkpoints=True,
+            **mask_options,
         )
         if sdf_mesh_reduction is not None and not skip_mesh_approximation:
             sdf_shapes = [

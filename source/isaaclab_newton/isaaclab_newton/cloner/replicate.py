@@ -210,6 +210,7 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
     options.update(skip_mesh_approximation=not newton_physics, import_results_out=import_results)
     if newton_physics:
         options["sdf_mesh_reduction"] = cfg.sdf_mesh_reduction
+        options["mujoco_native_collision_masks"] = cfg.mujoco_native_collision_masks
     retained_sources = build_source_builders(stage, source_paths, builder_factory, schema_resolvers, **options)
     if newton_physics:
         for source, imported in retained_sources.items():

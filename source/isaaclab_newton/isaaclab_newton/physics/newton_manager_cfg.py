@@ -227,6 +227,13 @@ class NewtonCfg(PhysicsCfg):
     needed when a ray-cast sensor must hit geometry that carries no collider.
     """
 
+    mujoco_native_collision_masks: bool = False
+    """Preserve authored MuJoCo masks rather than expand them into clone-source shape filters.
+
+    Enable only for native MuJoCo contact detection with fully authored masks on colliding
+    shapes. Newton validates the collision mask domain during source import.
+    """
+
     sdf_mesh_reduction: float | None = None
     """Target fraction of triangles removed from SDF collision meshes during source import.
 
