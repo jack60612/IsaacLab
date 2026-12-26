@@ -121,7 +121,16 @@ class FabricBackend:
             self._write_selection.PrepareForReuse()
             device = self._scales.device
             wp.synchronize_stream(device)
-            if not self.hierarchy.update_world_xforms_gpu(not changed and self._transforms_timestamp != -1):
+            if changed or self._transforms_timestamp == -1:
+                updated = self.hierarchy.update_world_xforms_gpu()
+            else:
+                # The converted selection contains every body, including unchanged ones.
+                # Let Fabric compare the actual transforms before notifying consumers.
+                updated = self.hierarchy.update_world_xforms_gpu_with_options(
+                    usdrt.hierarchy.FabricHierarchyGpuUpdateOptions.FORCE_UPDATE,
+                    usdrt.hierarchy.FabricHierarchyGpuDirtyMode.ACCURATE,
+                )
+            if not updated:
                 raise RuntimeError("Fabric GPU transform hierarchy update failed.")
             wp.synchronize_device(device)
         self._transforms_timestamp = timestamp
